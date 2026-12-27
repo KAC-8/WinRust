@@ -1,8 +1,8 @@
-# Builds and tests pushes to main and pull requests (every one: `build` is a required check). Only pushes to main retain the installer artifact.
+# Builds and tests pushes to main and pull requests (every one: `build` is a required check). QA branch only: retain exact Arabic source baseline for isolated visual testing.
 name: build
 on:
   push:
-    branches: [main]
+    branches: [main, 'qa/arabic-6bc740b']
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -35,7 +35,7 @@ jobs:
       fail-fast: false # an ARM64 failure must not cancel the x64 build, or the other way round
       matrix:
         # Run ARM64 only on main pushes and manual runs to halve Windows runner usage on PRs.
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"build","os":"windows-latest","artifact":"WinRust"}]' || '[{"name":"build","os":"windows-latest","artifact":"WinRust"},{"name":"build-arm64","os":"windows-11-arm","artifact":"WinRust-arm64"}]') }}
+        include: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/qa/arabic-6bc740b') && '[{"name":"build","os":"windows-latest","artifact":"WinRust"}]' || '[{"name":"build","os":"windows-latest","artifact":"WinRust"},{"name":"build-arm64","os":"windows-11-arm","artifact":"WinRust-arm64"}]') }}
     runs-on: ${{ matrix.os }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -61,8 +61,20 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-wintools-links.ps1
       - name: Clippy and tests
         run: powershell -ExecutionPolicy Bypass -File scripts\check.ps1
+      - name: Record QA source revision and SHA256
+        if: github.ref == 'refs/heads/qa/arabic-6bc740b'
+        shell: pwsh
+        run: |
+          $exe = 'target/release/plugin-launcher.exe'
+          "Source baseline: 6bc740bbb37174509b85ac9fdf25a5d5c1d262f8; QA workflow only differs." | Set-Content target/release/QA-REVISION.txt
+          (Get-FileHash $exe -Algorithm SHA256).Hash + "  plugin-launcher.exe" | Set-Content target/release/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
-          name: ${{ matrix.artifact }}
-          path: target/release/plugin-launcher.exe
+          name: WinRust-QA-6bc740b-${{ matrix.artifact }}
+          path: |
+            target/release/plugin-launcher.exe
+            target/release/QA-REVISION.txt
+            target/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
